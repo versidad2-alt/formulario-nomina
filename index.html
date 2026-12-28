@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Corregir datos de nómina</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root{--fondo:var(--tg-theme-bg-color,#fbfcfb);--texto:var(--tg-theme-text-color,#14231d);
+    --suave:var(--tg-theme-hint-color,#66756e);--boton:var(--tg-theme-button-color,#17654a);
+    --letra-boton:var(--tg-theme-button-text-color,#fff);--raya:rgba(120,140,130,.4)}
+  *{box-sizing:border-box}
+  body{margin:0 auto;max-width:520px;padding:16px;background:var(--fondo);color:var(--texto);font:16px/1.4 system-ui,sans-serif}
+  h1{font-size:20px;margin:0 0 4px}
+  p{margin:0;color:var(--suave);font-size:14px}
+  h2{font-size:16px;margin:24px 0 0;padding-bottom:6px;border-bottom:3px double var(--raya)}
+  label,.fila{display:block;padding:12px 0;border-bottom:1px solid var(--raya)}
+  input,select{display:block;width:100%;margin-top:6px;padding:10px;font:inherit;font-size:18px;color:inherit;background:transparent;border:1px solid var(--raya);border-radius:6px;font-variant-numeric:tabular-nums}
+  input.num{text-align:right}
+  option{color:#000}
+  .falta{border:2px solid #c0392b}
+  button{width:100%;margin-top:16px;padding:14px;font:inherit;font-weight:600;border-radius:8px;border:1px solid var(--boton);background:var(--boton);color:var(--letra-boton)}
+  button.otro{background:transparent;color:var(--texto);border-color:var(--raya)}
+  .fila b{display:block;text-align:right;font-size:20px;font-variant-numeric:tabular-nums}
+  #aviso{margin-top:12px;color:#c0392b}
+  [hidden]{display:none}
+</style>
+</head>
+<body>
+<h1 id="titulo">Corregir datos</h1>
+<p id="info"></p>
+<div id="campos"></div>
+<div id="resumen" hidden></div>
+<p id="aviso" role="alert"></p>
+<button id="revisar">Revisar datos</button>
+<button id="enviar" hidden>Enviar correcciones</button>
+<button id="volver" class="otro" hidden>Volver a editar</button>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const $ = id => document.getElementById(id);
+
+const DINERO = ["sueldo_basico","intereses_vivienda","dependientes","medicina_prepagada","comision",
+  "bonificacion","primas","intereses_sobre_cesantias","cesantias","vacaciones","otra_deduccion.valor"];
+const HORAS = ["horas_extras_diurnas","horas_extras_nocturnas","recargo_nocturno"];
+const NOMBRES = {sueldo_basico:"Sueldo básico",fecha_ingreso:"Fecha de ingreso",nombre:"Nombre",
+  intereses_vivienda:"Intereses de vivienda",dependientes:"Dependientes",medicina_prepagada:"Medicina prepagada",
+  horas_extras_diurnas:"Horas extras diurnas",horas_extras_nocturnas:"Horas extras nocturnas",
+  recargo_nocturno:"Horas de recargo nocturno",comision:"Comisión",bonificacion:"Bonificación",
+  "otra_deduccion.concepto":"Tipo de deducción","otra_deduccion.modalidad":"Forma de la deducción",
+  "otra_deduccion.valor":"Valor de la deducción (o porcentaje, ej. 15%)",primas:"Primas",
+  intereses_sobre_cesantias:"Intereses sobre cesantías",cesantias:"Cesantías",vacaciones:"Vacaciones"};
+const OPCIONES = {
+  "otra_deduccion.concepto":["fondos de empleados","DESC.prestamo","embargo","libranza","sindicato","coperativa","no tiene"],
+  "otra_deduccion.modalidad":["valor","porcentaje"]};
+
+// Ficha de ejemplo, para ver el diseño sin el bot.
+const EJEMPLO = {i:"EJEMPLO",u:"Usuario de ejemplo",r:0,c:[
+  {n:1,g:"Trabajador 1: JUAN VALDEZ",f:"sueldo_basico",m:"Sueldo ilegible"},
+  {n:2,g:"Trabajador 1: JUAN VALDEZ",f:"fecha_ingreso",m:"Fecha ilegible"},
+  {n:3,g:"Trabajador 2: JOSE",f:"otra_deduccion.concepto",m:"No se reconoce"}]};
+
+function leer(){
+  const hallado = location.hash.match(/[#&]d=([^&]+)/);
+  if (!hallado) return EJEMPLO;
+  const base = hallado[1].replace(/-/g,"+").replace(/_/g,"/");
+  const bytes = Uint8Array.from(atob(base), c => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+function crear(etiqueta, texto, donde){
+  const e = document.createElement(etiqueta);
+  e.textContent = texto;
+  donde.appendChild(e);
+  return e;
+}
+
+const miles = t => t.replace(/\D/g,"").replace(/\B(?=(\d{3})+(?!\d))/g,".");
+let ficha, entradas = [];
+
+try {
+  ficha = leer();
+  $("info").textContent = `${ficha.u}. En espera después de este: ${ficha.r}`;
+  let grupo = "";
+  for (const dato of ficha.c) {
+    if (dato.g !== grupo) crear("h2", grupo = dato.g, $("campos"));
+    const marco = crear("label", NOMBRES[dato.f] || dato.f, $("campos"));
+    crear("p", dato.m || "", marco);
+    let campo;
+    if (OPCIONES[dato.f]) {
+      campo = crear("select", "", marco);
+      for (const o of ["", ...OPCIONES[dato.f]]) crear("option", o || "Elige una opción", campo).value = o;
+    } else {
+      campo = crear("input", "", marco);
+      if (dato.f === "fecha_ingreso") campo.type = "date";
+      if (DINERO.includes(dato.f) || HORAS.includes(dato.f)) {
+        campo.inputMode = dato.f === "otra_deduccion.valor" ? "text" : "decimal";
+        campo.className = "num";
+      }
+      // Separa los miles mientras se escribe.
+      if (DINERO.includes(dato.f)) campo.addEventListener("input", () => {
+        if (!campo.value.includes("%")) campo.value = miles(campo.value);
+      });
+    }
+    entradas.push({dato, campo});
+  }
+} catch (error) {
+  $("aviso").textContent = "No se pudo abrir la ficha. Ciérrala y pide /corregir en el chat.";
+  $("revisar").hidden = true;
+}
+
+function mostrar(revisando){
+  $("campos").hidden = revisando;
+  $("revisar").hidden = revisando;
+  $("resumen").hidden = $("enviar").hidden = $("volver").hidden = !revisando;
+  $("titulo").textContent = revisando ? "¿Están bien estos datos?" : "Corregir datos";
+  scrollTo(0,0);
+}
+
+function bonito(dato, valor){
+  if (dato.f === "fecha_ingreso") return valor.split("-").reverse().join("/");
+  return DINERO.includes(dato.f) && !valor.includes("%") ? "$ " + valor : valor;
+}
+
+$("revisar").onclick = () => {
+  let faltan = 0;
+  $("resumen").replaceChildren();
+  let grupo = "";
+  for (const {dato, campo} of entradas) {
+    const valor = campo.value.trim();
+    campo.classList.toggle("falta", !valor);
+    if (!valor) { faltan++; continue; }
+    if (dato.g !== grupo) crear("h2", grupo = dato.g, $("resumen"));
+    const fila = crear("div", NOMBRES[dato.f] || dato.f, $("resumen"));
+    fila.className = "fila";
+    crear("b", bonito(dato, valor), fila);
+  }
+  $("aviso").textContent = faltan ? "Completa los campos marcados en rojo." : "";
+  if (!faltan) mostrar(true);
+};
+$("volver").onclick = () => mostrar(false);
+
+$("enviar").onclick = () => {
+  const v = {};
+  for (const {dato, campo} of entradas) v[dato.n] = campo.value.trim();
+  if (!tg || !tg.initDataUnsafe || ficha.i === "EJEMPLO") {
+    $("aviso").textContent = "Vista de ejemplo: todavía no está conectado al bot.";
+    return;
+  }
+  tg.sendData(JSON.stringify({i: ficha.i, v}));
+};
+</script>
+</body>
+</html>
